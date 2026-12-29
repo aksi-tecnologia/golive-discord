@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Golive</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <section id="login" class="center">
+    <div class="card">
+      <h1>Golive</h1>
+      <p id="hello" class="muted"></p>
+      <form id="login-form" hidden>
+        <input id="name" type="text" maxlength="32" placeholder="Seu nome" autocomplete="off">
+        <input id="password" type="password" placeholder="Senha de acesso" autocomplete="off" required>
+        <button type="submit">Entrar</button>
+      </form>
+      <p id="login-msg" class="msg">Carregando...</p>
+    </div>
+  </section>
+
+  <section id="app" hidden>
+    <header>
+      <strong>Golive</strong>
+      <span id="status" class="muted" hidden></span>
+      <button id="btn-streams" type="button" class="ghost" aria-haspopup="true" aria-expanded="false">Transmissões</button>
+      <button id="btn-share" type="button">Transmitir minha tela</button>
+    </header>
+    <main id="grid"></main>
+    <div id="empty" class="center muted">
+      <p>Ninguém está transmitindo.<br>Clique em "Transmitir minha tela" para começar.</p>
+    </div>
+  </section>
+
+  <script type="module" src="dist/activity.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+# Docker Swarm atras de um Traefik v3 ja existente. Use deploy/swarm.sh para publicar.
+services:
+  app:
+    image: golive:${TAG}
+    env_file: ../.env
+    volumes:
+      - data:/data
+    networks:
+      - proxy
+    deploy:
+      replicas: 1 # sessoes e transmissoes ficam em memoria: nao escalar
+      restart_policy:
+        condition: any
+        delay: 5s
+      update_config:
+        order: stop-first
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.golive.rule=Host(`${DOMAIN}`)"
+        - "traefik.http.routers.golive.entrypoints=${TRAEFIK_ENTRYPOINT}"
+        - "traefik.http.routers.golive.tls.certresolver=${TRAEFIK_CERTRESOLVER}"
+        - "traefik.http.services.golive.loadbalancer.server.port=3000"
+
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK}
+
+volumes:
+  data:

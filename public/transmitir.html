@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Golive - Transmitir</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="tx">
+  <section id="login" class="center" hidden>
+    <div class="card">
+      <h1>Golive</h1>
+      <form id="login-form">
+        <input id="name" type="text" maxlength="32" placeholder="Seu nome" autocomplete="off" required>
+        <input id="password" type="password" placeholder="Senha de acesso" autocomplete="off" required>
+        <button type="submit">Entrar</button>
+      </form>
+      <p id="login-msg" class="msg error"></p>
+    </div>
+  </section>
+
+  <section id="panel" class="panel" hidden>
+    <h1>Transmitir tela</h1>
+    <p id="who" class="muted"></p>
+    <div class="controls">
+      <label>Resolução
+        <select id="q-res">
+          <option value="480">480p</option>
+          <option value="720">720p</option>
+          <option value="1080" selected>1080p</option>
+          <option value="1440">1440p</option>
+          <option value="0">Original</option>
+        </select>
+      </label>
+      <label>FPS
+        <select id="q-fps">
+          <option value="15">15</option>
+          <option value="30" selected>30</option>
+          <option value="60">60</option>
+        </select>
+      </label>
+      <label>Bitrate
+        <select id="q-bitrate">
+          <option value="0" selected>Automático</option>
+          <option value="2">2 Mbps</option>
+          <option value="4">4 Mbps</option>
+          <option value="6">6 Mbps</option>
+          <option value="8">8 Mbps</option>
+          <option value="12">12 Mbps</option>
+          <option value="16">16 Mbps</option>
+          <option value="20">20 Mbps</option>
+        </select>
+      </label>
+      <label>Prioridade
+        <select id="q-hint">
+          <option value="detail" selected>Nitidez (texto)</option>
+          <option value="motion">Fluidez (jogos, vídeo)</option>
+        </select>
+      </label>
+      <label class="check"><input id="q-audio" type="checkbox" checked> Enviar áudio</label>
+    </div>
+    <div class="actions">
+      <button id="btn-start" type="button">Iniciar transmissão</button>
+      <button id="btn-stop" type="button" class="danger" hidden>Parar</button>
+    </div>
+    <p id="msg" class="msg error" hidden></p>
+    <p id="stats" class="muted mono"></p>
+    <video id="preview" autoplay muted playsinline></video>
+    <p class="muted small">Para enviar áudio, escolha "Tela inteira" ou "Guia do Chrome" na janela de compartilhamento e marque "Compartilhar áudio". Compartilhar uma janela não envia som.</p>
+    <p class="muted small">Deixe esta aba aberta enquanto transmite. Resolução, FPS e bitrate podem ser trocados ao vivo.</p>
+  </section>
+
+  <script type="module" src="dist/transmitir.js"></script>
+</body>
+</html>

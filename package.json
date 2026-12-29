@@ -1,0 +1,22 @@
+{
+  "name": "golive-discord",
+  "version": "1.0.0",
+  "description": "Atividade do Discord para transmitir tela e audio com amigos, hospedada por voce",
+  "license": "MIT",
+  "engines": { "node": ">=20.6" },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild client/activity.js client/transmitir.js --bundle --format=esm --target=chrome110 --minify --sourcemap --outdir=public/dist",
+    "start": "node server/index.js",
+    "dev": "npm run build && node --env-file=.env server/index.js",
+    "test": "node test/e2e.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@discord/embedded-app-sdk": "^2.0.0",
+    "esbuild": "^0.25.0"
+  }
+}

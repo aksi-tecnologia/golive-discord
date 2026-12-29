@@ -1,0 +1,11 @@
+node_modules
+public/dist
+data
+.env
+.git
+id_*
+*.pem
+*.key
+test
+docs
+*.md

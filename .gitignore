@@ -1,0 +1,9 @@
+node_modules/
+public/dist/
+data/
+.env
+.env.*
+!.env.example
+id_*
+*.pem
+*.key
