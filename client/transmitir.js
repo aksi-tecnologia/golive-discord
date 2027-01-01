@@ -1,5 +1,6 @@
 // Pagina de transmissao (fora do Discord): captura a tela, codifica com WebCodecs e envia ao servidor.
 import { $, post, pack, T_VIDEO, T_AUDIO, wsUrl } from './common.js';
+import { ClipBuffer } from './clip.js';
 
 const params = new URLSearchParams(location.search);
 const FAKE = params.has('fake'); // padrao de teste no lugar da captura de tela
@@ -11,11 +12,13 @@ const MAX_WS_BUFFER = 1.5 * 1024 * 1024;
 const el = {
   login: $('#login'), form: $('#login-form'), name: $('#name'), password: $('#password'), loginMsg: $('#login-msg'),
   panel: $('#panel'), who: $('#who'), res: $('#q-res'), fps: $('#q-fps'), bitrate: $('#q-bitrate'), hint: $('#q-hint'),
-  audio: $('#q-audio'), start: $('#btn-start'), stop: $('#btn-stop'), preview: $('#preview'), stats: $('#stats'), msg: $('#msg'),
+  audio: $('#q-audio'), start: $('#btn-start'), stop: $('#btn-stop'), clip: $('#btn-clip'), clipMsg: $('#clip-msg'), preview: $('#preview'), stats: $('#stats'), msg: $('#msg'),
 };
 
 let session = null;
 let st = null; // estado da transmissao ativa
+let clip = null; // ultimo minuto; continua disponivel depois de parar
+let savingClip = false;
 
 const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 const autoBitrate = (w, h, fps) => Math.round(Math.min(20e6, Math.max(1.5e6, w * h * fps * 0.07)));
@@ -141,6 +144,7 @@ async function configureEncoder(s) {
   const bitrate = s.q.bitrate || autoBitrate(width, height, s.q.fps);
   const base = { width, height, bitrate, framerate: s.q.fps, latencyMode: 'realtime' };
   if (!s.codec) s.codec = await pickCodec(base);
+  s.clip.reconfigured();
   s.encoder.configure({ ...base, codec: s.codec, ...(s.codec.startsWith('avc1') ? { avc: { format: 'annexb' } } : {}) });
   s.forceKey = true;
   s.dirty = false;
@@ -254,7 +258,8 @@ function connect(s) {
           encodeFrame(s, new VideoFrame(s.lastFrame, { timestamp: s.lastTs + 1000 }));
         }
       }, 300);
-    } else if (m.t === 'viewers' || m.t === 'published') s.viewers = m.viewers ?? m.n ?? s.viewers;
+    } else if (m.t === 'clip') saveClip().then((r) => s.ws?.readyState === 1 && s.ws.send(JSON.stringify({ t: 'clip-result', ...r })));
+    else if (m.t === 'viewers' || m.t === 'published') s.viewers = m.viewers ?? m.n ?? s.viewers;
     else if (m.t === 'error') setMsg(m.error);
   };
   ws.onclose = (ev) => {
@@ -296,22 +301,29 @@ async function start() {
   const s = {
     q, stream, vtrack, atrack, readers: [], ws: null, published: false, codec: null, video: null, audio: null,
     srcW: 0, srcH: 0, dirty: false, forceKey: true, lastKey: 0, lastTs: 0, lastFrame: null,
-    bytes: 0, frames: 0, dropped: 0, viewers: 0, encoder: null, aenc: null,
+    clip: new ClipBuffer(), bytes: 0, frames: 0, dropped: 0, viewers: 0, encoder: null, aenc: null,
   };
   s.encoder = new VideoEncoder({
-    output: (chunk) => {
+    output: (chunk, meta) => {
       s.frames++;
+      s.clip.addVideo(chunk, meta);
       sendMedia(s, pack(T_VIDEO, chunk.type === 'key', chunk.timestamp, chunk));
     },
     error: (e) => fail(e),
   });
   if (atrack) {
     s.aenc = new AudioEncoder({
-      output: (chunk) => sendMedia(s, pack(T_AUDIO, true, chunk.timestamp, chunk)),
+      output: (chunk, meta) => {
+        s.clip.addAudio(chunk, meta);
+        sendMedia(s, pack(T_AUDIO, true, chunk.timestamp, chunk));
+      },
       error: (e) => console.warn('encoder de audio:', e.message),
     });
   }
   st = s;
+  clip = s.clip;
+  el.clip.hidden = false;
+  el.clipMsg.textContent = '';
   vtrack.addEventListener('ended', () => s === st && stop());
   el.preview.srcObject = stream;
   el.start.hidden = true;
@@ -342,6 +354,7 @@ function stop() {
   const s = st;
   if (!s) return;
   st = null;
+  s.clip.end();
   clearInterval(s.timer);
   s.readers.forEach((r) => r.cancel().catch(() => {}));
   s.stream.getTracks().forEach((t) => t.stop());
@@ -365,6 +378,36 @@ function fail(e) {
   stop();
   setMsg(`Transmissão interrompida: ${e.message}`);
 }
+
+// ---------- clipe ----------
+async function saveClip() {
+  if (!clip) return { ok: false, text: 'Não há transmissão para salvar.' };
+  if (savingClip) return { ok: false, text: 'Já estou salvando um clipe.' };
+  savingClip = true;
+  el.clip.disabled = true;
+  el.clipMsg.textContent = 'Montando o clipe...';
+  let result;
+  try {
+    const { blob, ext, seconds } = await clip.build();
+    const d = new Date();
+    const two = (n) => String(n).padStart(2, '0');
+    const name = `golive-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}h${two(d.getMinutes())}m${two(d.getSeconds())}.${ext}`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+    result = { ok: true, text: `Clipe de ${Math.round(seconds)} s enviado para os downloads do navegador (${(blob.size / 1e6).toFixed(1).replace('.', ',')} MB).` };
+  } catch (e) {
+    console.error(e);
+    result = { ok: false, text: `Não deu para salvar o clipe: ${e.message}.` };
+  }
+  el.clipMsg.textContent = result.text;
+  savingClip = false;
+  el.clip.disabled = false;
+  return result;
+}
+el.clip.addEventListener('click', saveClip);
 
 // troca de qualidade ao vivo
 async function applyQuality() {

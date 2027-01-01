@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { createRequire } from 'node:module';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -153,6 +153,27 @@ try {
   await count(ana, 1);
   await count(bia, 1);
   step('cada canal so ve as proprias transmissoes');
+
+  // clipe do ultimo minuto: pedido pela atividade, baixado pela pagina de transmissao
+  const probe = async (page, file) => {
+    const url = `data:video/mp4;base64,${readFileSync(file).toString('base64')}`;
+    return page.evaluate(async (src) => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.src = src;
+      await new Promise((ok, no) => ((v.onloadeddata = ok), (v.onerror = () => no(new Error(v.error?.message)))));
+      v.currentTime = v.duration - 0.3;
+      await new Promise((ok) => (v.onseeked = ok));
+      return { d: v.duration, w: v.videoWidth };
+    }, url);
+  };
+  assert.equal(await ana.f.isVisible('#btn-clip'), false, 'quem nao transmite nao ve o botao');
+  let [dl] = await Promise.all([txBia.waitForEvent('download'), bia.f.click('#btn-clip')]);
+  assert.match(dl.suggestedFilename(), /^golive-\d{4}-\d\d-\d\d-\d\dh\d\dm\d\d\.webm$/); // vp8 no teste
+  await bia.f.waitForFunction(() => document.querySelector('#status').textContent.includes('Clipe de'));
+  let info = await probe(ana.page, await dl.path());
+  assert.equal(info.w, 1282);
+  step(`clipe pedido de dentro da atividade (${info.d.toFixed(1)} s)`);
 
   // quem nao e anfitriao nao para a dos outros
   const txAna = await share(ana);

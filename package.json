@@ -1,9 +1,11 @@
 {
   "name": "golive-discord",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Atividade do Discord para transmitir tela e audio com amigos, hospedada por voce",
   "license": "MIT",
-  "engines": { "node": ">=20.6" },
+  "engines": {
+    "node": ">=20.6"
+  },
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +19,7 @@
   },
   "devDependencies": {
     "@discord/embedded-app-sdk": "^2.0.0",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "mediabunny": "^1.66.8"
   }
 }

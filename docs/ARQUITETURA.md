@@ -22,6 +22,7 @@ getDisplayMedia → VideoEncoder/AudioEncoder    VideoDecoder → canvas, AudioD
 | `client/activity.js` | Entrada da atividade: SDK do Discord e senha |
 | `client/viewer.js` | Grade, tela cheia, menus, decodificação |
 | `client/admin.js` | Painel admin |
+| `client/clip.js` | Clipe do último minuto |
 | `client/transmitir.js` | Captura, codificação e controles de qualidade |
 | `client/common.js` | Protocolo binário e utilitários |
 
@@ -37,6 +38,10 @@ Senhas erradas são limitadas, a cada 10 minutos, a 5 por usuário, 30 por IP e 
 ## Parar e limpar transmissões
 
 O anfitrião da sala, um admin ou o próprio dono envia `{t:"stop", id}`. O servidor tira a transmissão da lista na hora, fecha a conexão e a derruba à força depois de 2 segundos, sem depender do navegador de quem transmite. O servidor também testa as conexões a cada 10 segundos e encerra quem transmite em até 30 segundos sem resposta. O espectador reconecta sozinho se ficar 35 segundos sem ouvir o servidor.
+
+## Clipe do último minuto
+
+A página de transmissão guarda na memória os últimos 60 segundos já comprimidos, a partir de um keyframe. Ao salvar, o [Mediabunny](https://mediabunny.dev) monta o MP4 sem recodificar o vídeo (WebM quando o codec é VP8), e o áudio passa de Opus para AAC quando o navegador tem esse codificador. O botão da atividade envia `{t:"clip", id}`, e o servidor só repassa o pedido para a página da própria pessoa.
 
 ## Protocolo de mídia
 

@@ -81,6 +81,7 @@ function enter() {
     grid: $('#grid'),
     empty: $('#empty'),
     streamsBtn: $('#btn-streams'),
+    clipBtn: $('#btn-clip'),
     onStatus: (t) => {
       status.textContent = t;
       status.hidden = !t;

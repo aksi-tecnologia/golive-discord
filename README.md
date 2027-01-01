@@ -10,6 +10,7 @@ Atividade do Discord para você e seus amigos **transmitirem a tela, com áudio,
 - Menu para escolher de quem ver as transmissões
 - Uma sala por canal do Discord: cada canal só vê as próprias transmissões
 - Quem abriu a atividade no canal pode parar a transmissão de qualquer pessoa
+- **Salvar último minuto**: guarda em MP4 a jogada que acabou de acontecer, sem gastar o servidor
 - Login pelo Discord mais senha de acesso, e painel admin para escolher quem entra sem senha
 
 > **Como funciona:** o Discord não permite capturar a tela dentro de uma atividade. Por isso, você *assiste* dentro do Discord e *transmite* por uma página que o botão "Transmitir minha tela" abre no navegador. Detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
@@ -107,6 +108,17 @@ Fontes: [visibilidade de atividades](https://support-dev.discord.com/hc/en-us/ar
 3. Deixe essa aba aberta enquanto transmite.
 
 **Para enviar som**, compartilhe a *tela inteira* ou uma *guia do Chrome* e marque **Compartilhar áudio**. Compartilhar só uma janela não envia som. Ao compartilhar a tela inteira com áudio, silencie as outras transmissões para não gerar eco.
+
+## Salvar o último minuto
+
+Enquanto você transmite, o botão **Salvar último minuto** aparece na atividade e na página de transmissão. O clipe é montado no seu computador e vai para a pasta de downloads do navegador que está transmitindo.
+
+- Só dá para salvar a própria transmissão, e a aba de transmissão precisa estar aberta. Depois de parar, o botão da página ainda salva o último minuto.
+- A qualidade é a da transmissão: para clipes melhores, aumente a resolução, os FPS e o bitrate.
+- Mudar a resolução (ou o tamanho da janela compartilhada) recomeça a contagem do minuto.
+- O som é o que você compartilhou com a tela; o microfone não entra.
+- Ocupa de 15 a 150 MB de memória no seu computador, conforme o bitrate.
+- Se o navegador perguntar sobre baixar vários arquivos, permita.
 
 ## Salas, anfitrião e admin
 

@@ -567,7 +567,10 @@ function startPublisher(ws, session, msg) {
     } catch {
       return;
     }
-    if (m?.t === 'config' && streams.get(id) === stream) {
+    if (m?.t === 'clip-result') {
+      const text = String(m.text || '').slice(0, 200);
+      viewersIn(room).forEach((v) => v.user.id === stream.user.id && sendJson(v.ws, { t: 'clip-result', ok: !!m.ok, text }));
+    } else if (m?.t === 'config' && streams.get(id) === stream) {
       Object.assign(stream, cleanMeta(m.video, m.audio));
       viewersIn(room).forEach((v) => v.needKey.add(id));
       broadcast(room, { t: 'stream-update', stream: publicStream(stream) });
@@ -609,6 +612,8 @@ function startViewer(ws, session) {
       target.session.stoppedUntil = now() + 5000;
       endStream(target, 4005, 'encerrada');
       console.log(`[stream ${target.id}] parada por ${user.name}`);
+    } else if (m.t === 'clip' && mine(m.id)?.user.id === user.id) {
+      sendJson(mine(m.id).ws, { t: 'clip' }); // so a propria pessoa pode mandar o navegador dela salvar
     } else if (m.t === 'hide') {
       const next = new Set((Array.isArray(m.ids) ? m.ids : []).filter(mine));
       for (const id of viewer.hidden) {

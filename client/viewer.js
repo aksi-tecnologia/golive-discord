@@ -5,7 +5,7 @@ const GAP = 8;
 const AUDIO_START_DELAY = 0.08; // s de folga ao (re)iniciar o audio
 const AUDIO_MAX_AHEAD = 0.6; // s; acima disso o audio esta atrasado e e descartado
 
-export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
+export function startViewer({ session, grid, empty, streamsBtn, clipBtn, onStatus }) {
   const tiles = new Map(); // id -> tile
   let ws = null;
   let focus = null;
@@ -47,6 +47,17 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
   window.addEventListener('keydown', unlock);
 
   const canStop = (tile) => tile.mine || admin || (hostId !== null && hostId === myId);
+  // o arquivo e montado e baixado pela pagina de transmissao, no navegador de quem transmite
+  const saveClip = (tile) => {
+    notice('Salvando o clipe...');
+    sendCtl({ t: 'clip', id: tile.id });
+  };
+  let noticeTimer = 0;
+  function notice(text) {
+    clearTimeout(noticeTimer);
+    onStatus?.(text);
+    noticeTimer = setTimeout(() => ws?.readyState === 1 && onStatus?.(''), 8000);
+  }
   const stopStream = (tile) => sendCtl({ t: 'stop', id: tile.id });
   const sendCtl = (obj) => ws && ws.readyState === 1 && ws.send(JSON.stringify(obj));
 
@@ -139,6 +150,7 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
     none: mk('div', 'ctx-note', 'Esta transmiss\u00e3o n\u00e3o tem \u00e1udio.'),
     full: menuItem((t) => setFocus(focus === t.id ? null : t.id)),
     hide: menuItem((t) => t.setHidden(true)),
+    clip: menuItem((t) => saveClip(t)),
     stop: menuItem((t) => stopStream(t)),
   };
   m.range.type = 'range';
@@ -150,7 +162,8 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
   m.up.textContent = 'Aumentar volume (+10%)';
   m.down.textContent = 'Diminuir volume (-10%)';
   m.hide.textContent = 'Ocultar transmiss\u00e3o';
-  menu.append(m.title, m.mute, m.row, m.up, m.down, m.none, m.full, m.hide, m.stop);
+  menu.append(m.title, m.mute, m.row, m.up, m.down, m.none, m.full, m.hide, m.clip, m.stop);
+  m.clip.textContent = 'Salvar \u00faltimo minuto';
   m.stop.textContent = 'Parar transmiss\u00e3o para todos';
   m.stop.className = 'stop';
 
@@ -165,6 +178,7 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
     for (const e of [m.mute, m.row, m.up, m.down]) e.hidden = !hasAudio;
     m.none.hidden = hasAudio;
     m.stop.hidden = !canStop(tile);
+    m.clip.hidden = !tile.mine;
     m.full.textContent = focus === tile.id ? 'Sair da tela cheia' : 'Tela cheia';
   }
   function openMenu(tile, x, y) {
@@ -196,6 +210,7 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
   }
   function refreshPanel() {
     const all = [...tiles.values()];
+    if (clipBtn) clipBtn.hidden = !all.some((t) => t.mine);
     const shown = all.filter((t) => !t.hidden).length;
     if (streamsBtn) {
       streamsBtn.textContent = all.length ? `Transmiss\u00f5es (${shown}/${all.length})` : 'Transmiss\u00f5es';
@@ -245,6 +260,10 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
     panel.style.left = `${Math.max(4, Math.min(b.left, window.innerWidth - r.width - 4))}px`;
     panel.style.top = `${b.bottom + 4}px`;
   }
+  clipBtn?.addEventListener('click', () => {
+    const own = [...tiles.values()].find((t) => t.mine);
+    if (own) saveClip(own);
+  });
   streamsBtn?.addEventListener('click', () => togglePanel(panel.hidden));
   window.addEventListener('pointerdown', (e) => {
     if (!panel.hidden && !panel.contains(e.target) && e.target !== streamsBtn) togglePanel(false);
@@ -546,6 +565,7 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
       } else if (m.t === 'stream-add') addTile(m.stream);
       else if (m.t === 'stream-update') updateTile(m.stream);
       else if (m.t === 'stream-remove') removeTile(m.id);
+      else if (m.t === 'clip-result') notice(m.text);
       else if (m.t === 'host') {
         hostId = m.id;
         if (menuTile) refreshMenu(menuTile);
