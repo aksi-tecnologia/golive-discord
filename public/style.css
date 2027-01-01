@@ -22,7 +22,8 @@ button.danger:hover { background: #a12828; }
 
 #app { display: flex; flex-direction: column; height: 100%; position: relative; }
 header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #1e1f22; flex: none; }
-header #btn-streams { margin-left: auto; }
+header #btn-admin { margin-left: auto; }
+header #btn-admin[hidden] + #btn-streams { margin-left: auto; }
 button.ghost { background: #2b2d31; border: 1px solid #3f4147; font-weight: 500; }
 button.ghost:hover { background: #3a3c42; }
 #grid { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px; padding: 8px; }
@@ -60,3 +61,24 @@ button.ghost:hover { background: #3a3c42; }
 .ctx-row.check:hover { background: #2b2d31; }
 .ctx-row.check input { flex: none; width: 16px; height: 16px; accent-color: #5865f2; }
 .ctx-row.check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ctx-line { display: flex; align-items: center; gap: 4px; }
+.ctx-line .ctx-row { flex: 1; min-width: 0; }
+.ctx .ctx-line button { width: auto; flex: none; padding: 5px 10px; }
+.ctx button.stop { color: #fa777c; }
+.ctx button.stop:hover, .ctx button.stop:focus-visible { background: #da373c; color: #fff; }
+
+dialog.admin { width: min(480px, 94vw); max-height: 88vh; padding: 20px; background: #1e1f22; color: inherit; border: 1px solid #3f4147; border-radius: 12px; overflow: hidden; }
+dialog.admin[open] { display: flex; flex-direction: column; gap: 10px; }
+dialog.admin::backdrop { background: rgba(0,0,0,.6); }
+dialog.admin p { margin: 0; }
+.admin-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.admin-head h2 { margin: 0; font-size: 18px; }
+.admin-list { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.admin-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.admin-row:hover { background: #2b2d31; }
+.admin-row input { flex: none; width: 18px; height: 18px; accent-color: #5865f2; }
+.admin-row .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.admin-row .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.face { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; overflow: hidden; background: #3f4147; display: grid; place-items: center; font-weight: 600; }
+.face img { position: absolute; inset: 0; width: 100%; height: 100%; }

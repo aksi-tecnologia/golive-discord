@@ -21,17 +21,22 @@ getDisplayMedia → VideoEncoder/AudioEncoder    VideoDecoder → canvas, AudioD
 | `server/index.js` | Arquivos estáticos, API de login e relay WebSocket |
 | `client/activity.js` | Entrada da atividade: SDK do Discord e senha |
 | `client/viewer.js` | Grade, tela cheia, menus, decodificação |
+| `client/admin.js` | Painel admin |
 | `client/transmitir.js` | Captura, codificação e controles de qualidade |
 | `client/common.js` | Protocolo binário e utilitários |
 
 ## Acesso
 
-1. A atividade chama `authorize` (escopo `identify`) e envia o código para `POST /api/token`; o servidor identifica a conta e cria uma sessão.
-2. `POST /api/login` confere a senha. A conta fica liberada por `REMEMBER_DAYS`, em `/data/trusted.json`.
+1. A atividade chama `authorize` (escopo `identify`) e envia o código para `POST /api/token`; junto com o canal e a instância. O servidor identifica a conta e cria uma sessão presa à sala daquele canal. Com `DISCORD_BOT_TOKEN`, o canal vem da [API de instâncias do Discord](https://docs.discord.com/developers/activities/development-guides/multiplayer-experience), não do cliente, e quem não está nele é recusado.
+2. `POST /api/login` confere a senha. A conta fica liberada por `REMEMBER_DAYS`, em `/data/trusted.json`. Contas liberadas no painel admin ficam em `/data/access.json` e pulam esta etapa.
 3. O espectador conecta em `/ws` com `{t:"watch", session}`.
-4. Para transmitir, `POST /api/ticket` gera um link de uso único, válido por 5 minutos, que a página troca por uma sessão em `POST /api/redeem`.
+4. Para transmitir, `POST /api/ticket` gera um link de uso único, válido por 5 minutos, que a página troca por uma sessão da mesma sala em `POST /api/redeem`.
 
 Senhas erradas são limitadas, a cada 10 minutos, a 5 por usuário, 30 por IP e 200 no total.
+
+## Parar e limpar transmissões
+
+O anfitrião da sala, um admin ou o próprio dono envia `{t:"stop", id}`. O servidor tira a transmissão da lista na hora, fecha a conexão e a derruba à força depois de 2 segundos, sem depender do navegador de quem transmite. O servidor também testa as conexões a cada 10 segundos e encerra quem transmite em até 30 segundos sem resposta. O espectador reconecta sozinho se ficar 35 segundos sem ouvir o servidor.
 
 ## Protocolo de mídia
 

@@ -2,6 +2,7 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { $, post } from './common.js';
 import { startViewer } from './viewer.js';
+import { setupAdmin } from './admin.js';
 
 const inDiscord = new URLSearchParams(location.search).has('frame_id');
 const loginBox = $('#login');
@@ -15,6 +16,8 @@ const status = $('#status');
 
 let sdk = null;
 let session = null;
+
+const openLink = (url) => (sdk ? sdk.commands.openExternalLink({ url }) : window.open(url, '_blank', 'noopener'));
 
 const setMsg = (text, isError = true) => {
   msg.textContent = text;
@@ -35,10 +38,11 @@ async function init() {
       prompt: 'none',
       scope: ['identify'],
     });
-    const r = await post('/api/token', { code });
+    const r = await post('/api/token', { code, instanceId: sdk.instanceId, channelId: sdk.channelId, guildId: sdk.guildId });
     await sdk.commands.authenticate({ access_token: r.access_token });
     session = r.session;
     hello.textContent = `Olá, ${r.user.name}`;
+    if (r.admin) setupAdmin({ button: $('#btn-admin'), session, openLink });
     if (r.authed) return enter();
     nameInput.hidden = true;
     setMsg('');
@@ -58,7 +62,7 @@ form.addEventListener('submit', async (e) => {
   const btn = form.querySelector('button');
   btn.disabled = true;
   try {
-    if (!session) session = (await post('/api/guest', { name: nameInput.value })).session;
+    if (!session) session = (await post('/api/guest', { name: nameInput.value, room: new URLSearchParams(location.search).get('sala') })).session;
     await post('/api/login', { session, password: passInput.value });
     passInput.value = '';
     enter();
@@ -87,8 +91,7 @@ function enter() {
 $('#btn-share').addEventListener('click', async () => {
   try {
     const { url } = await post('/api/ticket', { session });
-    if (sdk) await sdk.commands.openExternalLink({ url });
-    else window.open(url, '_blank', 'noopener');
+    await openLink(url);
   } catch (err) {
     status.textContent = err.message;
     status.hidden = false;

@@ -75,7 +75,7 @@ async function init() {
 el.form.addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    const g = await post('/api/guest', { name: el.name.value });
+    const g = await post('/api/guest', { name: el.name.value, room: params.get('sala') });
     await post('/api/login', { session: g.session, password: el.password.value });
     el.password.value = '';
     store(g.session);
@@ -265,6 +265,7 @@ function connect(s) {
       } catch {}
       return fail(new Error('Sessão expirada. Clique em Transmitir de novo na atividade.'));
     }
+    if (ev.code === 4005) return fail(new Error('ela foi parada pela atividade. Para voltar, clique em Iniciar transmissão.'));
     if (ev.code === 4000) return fail(new Error('Outra transmissão sua substituiu esta.'));
     setMsg('Conexão perdida. Reconectando...');
     setTimeout(() => connect(s), 1500);
@@ -384,5 +385,5 @@ async function applyQuality() {
 
 el.start.addEventListener('click', start);
 el.stop.addEventListener('click', stop);
-window.addEventListener('beforeunload', stop);
+window.addEventListener('pagehide', stop);
 init().catch((e) => setMsg(e.message));

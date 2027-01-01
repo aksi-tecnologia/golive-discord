@@ -169,9 +169,7 @@ try {
       const w = await viewer.evaluate(() => document.querySelector('.tile:not([hidden])').getBoundingClientRect().width);
       assert.ok(w > 1200, `tile focado ocupa a tela: ${w}`);
       await viewer.keyboard.press('Escape');
-      await viewer.waitForTimeout(2000);
-      const c = await frames(viewer);
-      assert.ok(c[1].frames > b[1].frames + 10, 'ao sair da tela cheia o outro video volta');
+      await waitFrames(viewer, b[1].frames + 10, 1); // ao sair da tela cheia o outro video volta
       step('grade, tela cheia e retorno');
 
       // ocultar transmissoes: painel "Transmissoes" e botao direito
@@ -191,8 +189,7 @@ try {
       assert.ok(wide > 1000, `a restante ocupa a grade: ${wide}`);
       await viewer.check('.ctx.streams input >> nth=0');
       await viewer.keyboard.press('Escape');
-      await viewer.waitForTimeout(1500);
-      assert.ok((await frames(viewer))[0].frames > h2[0].frames + 10, 'ao reexibir o video volta');
+      await waitFrames(viewer, h2[0].frames + 10, 0); // ao reexibir o video volta
       await viewer.click('.tile >> nth=1 >> canvas', { button: 'right' });
       await viewer.click('.ctx >> text=Ocultar transmissão');
       assert.equal(await viewer.locator('.tile:visible').count(), 1);

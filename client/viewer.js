@@ -12,6 +12,9 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
   let closed = false;
   let retry = 0;
   let audioCtx = null;
+  let hostId = null; // anfitriao da sala: pode parar qualquer transmissao
+  let admin = false;
+  let lastHeard = 0;
   let myId = null; // id do proprio usuario: a transmissao dele comeca sem som
   // id do usuario -> { volume, muted, hidden }; sobrevive a reconexoes e, quando o cliente deixa, a novas sessoes
   const prefs = new Map();
@@ -43,6 +46,8 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
   window.addEventListener('pointerdown', unlock);
   window.addEventListener('keydown', unlock);
 
+  const canStop = (tile) => tile.mine || admin || (hostId !== null && hostId === myId);
+  const stopStream = (tile) => sendCtl({ t: 'stop', id: tile.id });
   const sendCtl = (obj) => ws && ws.readyState === 1 && ws.send(JSON.stringify(obj));
 
   // ---------- layout ----------
@@ -134,6 +139,7 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
     none: mk('div', 'ctx-note', 'Esta transmiss\u00e3o n\u00e3o tem \u00e1udio.'),
     full: menuItem((t) => setFocus(focus === t.id ? null : t.id)),
     hide: menuItem((t) => t.setHidden(true)),
+    stop: menuItem((t) => stopStream(t)),
   };
   m.range.type = 'range';
   m.range.min = '0';
@@ -144,7 +150,9 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
   m.up.textContent = 'Aumentar volume (+10%)';
   m.down.textContent = 'Diminuir volume (-10%)';
   m.hide.textContent = 'Ocultar transmiss\u00e3o';
-  menu.append(m.title, m.mute, m.row, m.up, m.down, m.none, m.full, m.hide);
+  menu.append(m.title, m.mute, m.row, m.up, m.down, m.none, m.full, m.hide, m.stop);
+  m.stop.textContent = 'Parar transmiss\u00e3o para todos';
+  m.stop.className = 'stop';
 
   function refreshMenu(tile) {
     if (menuTile !== tile) return;
@@ -156,6 +164,7 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
     m.pct.textContent = `${pct}%`;
     for (const e of [m.mute, m.row, m.up, m.down]) e.hidden = !hasAudio;
     m.none.hidden = hasAudio;
+    m.stop.hidden = !canStop(tile);
     m.full.textContent = focus === tile.id ? 'Sair da tela cheia' : 'Tela cheia';
   }
   function openMenu(tile, x, y) {
@@ -204,7 +213,17 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
       cb.checked = !t.hidden;
       cb.addEventListener('change', () => t.setHidden(!cb.checked));
       row.append(cb, mk('span', '', t.nameEl.textContent));
-      panel.append(row);
+      const line = mk('div', 'ctx-line');
+      line.append(row);
+      if (canStop(t)) {
+        const stop = mk('button', 'stop', 'Parar');
+        stop.type = 'button';
+        stop.title = `Parar a transmiss\u00e3o de ${t.meta.user.name} para todos`;
+        stop.setAttribute('aria-label', stop.title);
+        stop.addEventListener('click', () => stopStream(t));
+        line.append(stop);
+      }
+      panel.append(line);
     }
     if (all.length > 1) {
       const showAll = mk('button', '', 'Mostrar todas');
@@ -505,16 +524,20 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
     onStatus?.('Conectando...');
     ws = new WebSocket(wsUrl());
     ws.binaryType = 'arraybuffer';
+    lastHeard = performance.now();
     ws.onopen = () => {
       retry = 0;
       ws.send(JSON.stringify({ t: 'watch', session }));
     };
     ws.onmessage = (ev) => {
+      lastHeard = performance.now();
       if (typeof ev.data !== 'string') return onMedia(ev.data);
       const m = JSON.parse(ev.data);
       if (m.t === 'state') {
         onStatus?.('');
         myId = m.you ?? null;
+        hostId = m.host ?? null;
+        admin = !!m.admin;
         [...tiles.keys()].forEach(removeTile);
         m.streams.forEach(addTile);
         layout();
@@ -523,10 +546,15 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
       } else if (m.t === 'stream-add') addTile(m.stream);
       else if (m.t === 'stream-update') updateTile(m.stream);
       else if (m.t === 'stream-remove') removeTile(m.id);
-      else if (m.t === 'error') onStatus?.(m.error);
+      else if (m.t === 'host') {
+        hostId = m.id;
+        if (menuTile) refreshMenu(menuTile);
+        refreshPanel();
+      } else if (m.t === 'error') onStatus?.(m.error);
     };
+    const sock = ws;
     ws.onclose = (ev) => {
-      if (closed) return;
+      if (closed || sock !== ws) return;
       if (ev.code === 4003) {
         closed = true;
         return onStatus?.('Sessão expirada. Feche e abra a atividade de novo.');
@@ -536,9 +564,19 @@ export function startViewer({ session, grid, empty, streamsBtn, onStatus }) {
     };
   }
   connect();
+  // O servidor manda sinal a cada 10 s. Sem nada por 35 s, a conexao morreu sem avisar e a tela ficaria congelada.
+  setInterval(() => {
+    if (closed || !ws || ws.readyState > 1 || performance.now() - lastHeard < 35e3) return;
+    const old = ws;
+    ws = null;
+    old.close();
+    onStatus?.('Conex\u00e3o perdida. Reconectando...');
+    connect();
+  }, 5000);
   layout();
 
   return {
+    room: () => ({ myId, hostId, admin }),
     stats: () => [...tiles.values()].map((t) => ({ id: t.id, hidden: t.hidden, mine: t.mine, muted: t.muted, volume: t.volume, frames: t.frames, note: t.note, audio: t.nextTime > 0, w: t.canvas.width, h: t.canvas.height })),
     debug: () => ({ ctx: audioCtx?.state, tiles: [...tiles.values()].map((t) => ({ meta: t.meta.audio, adec: t.adec?.state, next: t.nextTime, aerr: t.aerr })) }),
     close: () => {

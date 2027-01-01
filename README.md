@@ -8,7 +8,9 @@ Atividade do Discord para você e seus amigos **transmitirem a tela, com áudio,
 - Resolução de 480p a 1440p ou original, 15/30/60 FPS e bitrate, trocáveis ao vivo
 - Volume e mudo por pessoa, inclusive no botão direito
 - Menu para escolher de quem ver as transmissões
-- Login pelo Discord mais senha de acesso, com lista opcional de contas permitidas
+- Uma sala por canal do Discord: cada canal só vê as próprias transmissões
+- Quem abriu a atividade no canal pode parar a transmissão de qualquer pessoa
+- Login pelo Discord mais senha de acesso, e painel admin para escolher quem entra sem senha
 
 > **Como funciona:** o Discord não permite capturar a tela dentro de uma atividade. Por isso, você *assiste* dentro do Discord e *transmite* por uma página que o botão "Transmitir minha tela" abre no navegador. Detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
@@ -47,9 +49,19 @@ Ainda no portal, na página **OAuth2**:
 | `DISCORD_CLIENT_ID` | Campo **Client ID** (é o mesmo *Application ID* da página General Information) |
 | `DISCORD_CLIENT_SECRET` | Campo **Client Secret**: clique em **Reset Secret** e copie na hora, porque ele só aparece uma vez |
 
-A *Public Key* e o token da aba *Bot* **não** servem no lugar do Client Secret.
+A *Public Key* e o token do *Bot* **não** servem no lugar do Client Secret.
 
 > O Client Secret é uma senha. Não mande para ninguém e não publique no GitHub. Se vazar, clique em **Reset Secret** de novo e atualize o `.env`.
+
+#### Bot (opcional, recomendado)
+
+O bot liga o **painel admin** com a lista de membros e faz o Discord confirmar em qual canal cada pessoa está. Ele não lê mensagens nem precisa de permissões.
+
+1. No portal, abra a aba **Bot**, clique em **Reset Token** e copie para `DISCORD_BOT_TOKEN`.
+2. Na mesma página, em *Privileged Gateway Intents*, ligue **Server Members Intent** e salve.
+3. Adicione o bot ao seu servidor: abra `https://discord.com/oauth2/authorize?client_id=SEU_CLIENT_ID&scope=bot&permissions=0`, trocando `SEU_CLIENT_ID` pelo seu.
+
+O token do bot também é uma senha: não publique.
 
 ### 4. Instale no servidor
 
@@ -96,6 +108,13 @@ Fontes: [visibilidade de atividades](https://support-dev.discord.com/hc/en-us/ar
 
 **Para enviar som**, compartilhe a *tela inteira* ou uma *guia do Chrome* e marque **Compartilhar áudio**. Compartilhar só uma janela não envia som. Ao compartilhar a tela inteira com áudio, silencie as outras transmissões para não gerar eco.
 
+## Salas, anfitrião e admin
+
+- **Sala:** cada canal do Discord é uma sala separada.
+- **Anfitrião:** é a primeira pessoa a entrar na atividade naquele canal. Se ela sair e não voltar em 30 segundos, o posto passa para quem está na sala há mais tempo.
+- **Parar uma transmissão:** botão direito sobre ela → **Parar transmissão para todos**, ou menu **Transmissões** → **Parar**. Podem fazer isso o anfitrião, os admins e a própria pessoa. Quem foi parado pode transmitir de novo.
+- **Admin:** o dono do app no portal (com o bot ligado) e os IDs em `ADMIN_USER_IDS`. O botão **Admin** da atividade lista os membros do servidor; marque quem entra sem senha. Desmarcar volta a pedir a senha na próxima entrada.
+
 ## Configuração
 
 | Variável | Para que serve | Padrão |
@@ -103,7 +122,9 @@ Fontes: [visibilidade de atividades](https://support-dev.discord.com/hc/en-us/ar
 | `DOMAIN` | Domínio público, sem `https://` | obrigatório |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | Credenciais do app | obrigatório |
 | `ACCESS_PASSWORD` | Senha de acesso, 12+ caracteres | obrigatório |
-| `ALLOWED_USER_IDS` | IDs do Discord permitidos, separados por vírgula | todos com a senha |
+| `ALLOWED_USER_IDS` | Só estas contas podem entrar (e as liberadas no painel) | todos com a senha |
+| `DISCORD_BOT_TOKEN` | Token do bot: painel admin e confirmação do canal | desligado |
+| `ADMIN_USER_IDS` | IDs de outros administradores, separados por vírgula | só o dono do app |
 | `REMEMBER_DAYS` | Dias sem pedir a senha de novo (`0` = sempre pede) | `30` |
 | `ALLOW_BROWSER` | `true` permite entrar pelo navegador só com nome e senha | `false` |
 
@@ -120,6 +141,8 @@ Depois de mudar o `.env`, rode `docker compose up -d`. Ao trocar a senha, quem j
 | "Client ID ou Client Secret incorretos" (`invalid_client` no log) | Gere outro secret em OAuth2 → Reset Secret, atualize o `.env` e rode `docker compose up -d` |
 | "Falta cadastrar um Redirect" | Adicione `https://127.0.0.1` em OAuth2 → Redirects |
 | Tela em branco no Discord | Confira o URL Mapping (`/` → seu domínio) e se o domínio abre com HTTPS no navegador |
+| "O Discord não confirmou o canal" | Feche e abra a atividade. Se continuar, confira se o token do bot é do mesmo app do Client ID; sem `DISCORD_BOT_TOKEN` essa checagem não é feita |
+| O painel admin não lista ninguém | Ligue **Server Members Intent** na aba Bot e adicione o bot ao servidor |
 | O amigo não acha a atividade | Ele aceitou o e-mail e ligou o Application Test Mode? O servidor tem menos de 25 membros? |
 | "sem áudio" na transmissão | Quem transmite precisa marcar "Compartilhar áudio" (veja acima) |
 | `port is already allocated` | Outro programa usa as portas 80/443: veja [docs/PROXY.md](docs/PROXY.md) |
@@ -144,7 +167,6 @@ O endereço muda toda vez que o cloudflared reinicia, então serve só para test
 
 ## Limitações
 
-- Sala única: todos que entram veem as mesmas transmissões, em qualquer canal.
 - O vídeo inteiro passa pelo seu servidor. Cada espectador recebe cada transmissão visível, então 3 transmissões de 4 Mbps para 5 pessoas usam cerca de 60 Mbps de saída.
 - Celular só assiste, não transmite.
 - Limite de 12 transmissões e 60 espectadores.

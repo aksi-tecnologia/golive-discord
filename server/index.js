@@ -3,7 +3,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { WebSocketServer } from 'ws';
 
 const env = process.env;
@@ -14,6 +14,8 @@ const PASSWORD = env.ACCESS_PASSWORD || '';
 const PUBLIC_URL = (env.PUBLIC_URL || (env.DOMAIN ? `https://${env.DOMAIN}` : `http://localhost:${PORT}`)).replace(/\/$/, '');
 const ALLOW_BROWSER = env.ALLOW_BROWSER === 'true';
 const ALLOWED_IDS = new Set((env.ALLOWED_USER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean));
+const BOT_TOKEN = env.DISCORD_BOT_TOKEN || ''; // opcional: confirma o canal de cada pessoa e lista os membros no painel admin
+const ADMIN_IDS = new Set((env.ADMIN_USER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean));
 const REMEMBER_DAYS = Number(env.REMEMBER_DAYS ?? 30);
 const DATA_DIR = env.DATA_DIR || './data';
 const DISCORD_API = env.DISCORD_API || 'https://discord.com/api';
@@ -28,6 +30,7 @@ const SESSION_TTL = 12 * 3600e3;
 const TICKET_TTL = 5 * 60e3;
 const MAX_STREAMS = 12;
 const MAX_VIEWERS = 60;
+const HOST_GRACE = 30e3; // o anfitriao pode reconectar nesse prazo sem perder o posto
 const HIGH_WATER = 4 * 1024 * 1024; // acima disso o espectador esta atrasado: descarta ate o proximo keyframe
 const LOW_WATER = 1 * 1024 * 1024;
 const HEADER = 12; // [tipo u8][flags u8][streamId u16][timestamp f64]
@@ -41,32 +44,47 @@ const rand = (n = 32) => crypto.randomBytes(n).toString('base64url');
 const now = () => Date.now();
 
 // ---------- estado ----------
-const sessions = new Map(); // sid -> { user, authed, exp }
-const tickets = new Map(); // ticket -> { user, exp }
+const sessions = new Map(); // sid -> { user, room, guildId, authed, exp }
+const tickets = new Map(); // ticket -> { user, room, guildId, exp }
 let trusted = {}; // userId -> expiracao (ms)
+let free = {}; // userId -> { name }: entram sem senha (definido no painel admin)
 const trustedFile = path.join(DATA_DIR, 'trusted.json');
+const freeFile = path.join(DATA_DIR, 'access.json');
 
-async function loadTrusted() {
+async function loadJson(file) {
+  let text;
   try {
-    trusted = JSON.parse(await readFile(trustedFile, 'utf8'));
+    text = await readFile(file, 'utf8');
   } catch {
-    trusted = {};
+    return {};
   }
-}
-async function saveTrusted() {
   try {
-    await mkdir(DATA_DIR, { recursive: true });
-    await writeFile(trustedFile, JSON.stringify(trusted));
+    return JSON.parse(text);
   } catch (e) {
-    console.warn('Nao foi possivel salvar trusted.json:', e.message);
+    console.warn(`${file} ilegivel, ignorado:`, e.message);
+    return {};
   }
 }
-const isTrusted = (id) => REMEMBER_DAYS > 0 && trusted[id] > now();
-const isAllowed = (user) => ALLOWED_IDS.size === 0 || (!user.guest && ALLOWED_IDS.has(user.id));
+let saving = Promise.resolve();
+function saveJson(file, data) {
+  const text = JSON.stringify(data);
+  const job = saving.then(async () => {
+    await mkdir(DATA_DIR, { recursive: true });
+    await writeFile(`${file}.tmp`, text);
+    await rename(`${file}.tmp`, file); // troca atomica: uma queda no meio nao corrompe o arquivo
+  });
+  saving = job.catch((e) => console.warn(`Nao foi possivel salvar ${file}:`, e.message));
+  return job;
+}
+const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+const isTrusted = (id) => REMEMBER_DAYS > 0 && has(trusted, id) && trusted[id] > now();
+const isAdmin = (user) => !user.guest && (ADMIN_IDS.has(user.id) || user.id === ownerId);
+const isFree = (user) => !user.guest && (isAdmin(user) || has(free, user.id));
+const isAllowed = (user) => ALLOWED_IDS.size === 0 || (!user.guest && (ALLOWED_IDS.has(user.id) || isFree(user)));
 
-function newSession(user, authed = false) {
+function newSession({ user, room, guildId = null }, authed = false) {
   const sid = rand();
-  sessions.set(sid, { user, authed, exp: now() + SESSION_TTL });
+  sessions.set(sid, { user, room, guildId, authed, exp: now() + SESSION_TTL });
   return sid;
 }
 function getSession(sid) {
@@ -181,6 +199,86 @@ async function discordUser(code) {
   };
 }
 
+// ---------- Discord com o token do bot ----------
+const SNOWFLAKE = /^\d{15,22}$/;
+let ownerId = null; // dono do app no portal: sempre admin
+
+async function botApi(pathname) {
+  const r = await fetch(`${DISCORD_API}/v10${pathname}`, { headers: { authorization: `Bot ${BOT_TOKEN}` } });
+  if (r.ok) return r.json();
+  const err = new Error(`Discord respondeu ${r.status} em ${pathname}`);
+  err.status = r.status;
+  throw err;
+}
+
+async function loadOwner() {
+  if (!BOT_TOKEN || ownerId) return;
+  try {
+    const app = await botApi('/applications/@me');
+    if (app.id && CLIENT_ID && String(app.id) !== CLIENT_ID) console.warn('AVISO: DISCORD_BOT_TOKEN e de outro app, diferente do DISCORD_CLIENT_ID.');
+    ownerId = String(app.team?.owner_user_id || app.owner?.id || '') || null;
+  } catch (e) {
+    console.warn('AVISO: nao foi possivel usar o DISCORD_BOT_TOKEN:', e.message);
+  }
+}
+
+// Sala = canal do Discord. Com o bot, quem diz o canal e o Discord; sem ele, vale o que o cliente informa.
+async function resolveRoom(user, body) {
+  const pick = (v) => (typeof v === 'string' && SNOWFLAKE.test(v) ? v : null);
+  const instance = typeof body.instanceId === 'string' && /^[\w-]{1,100}$/.test(body.instanceId) ? body.instanceId : null;
+  const claimed = pick(body.channelId) ? { room: `c:${body.channelId}`, guildId: pick(body.guildId) } : instance ? { room: `i:${instance}`, guildId: null } : null;
+  if (!BOT_TOKEN) return claimed;
+  if (!instance) return null;
+  for (let i = 0; i < 5; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 700)); // a lista do Discord pode demorar a incluir quem acabou de abrir
+    try {
+      const inst = await botApi(`/applications/${CLIENT_ID}/activity-instances/${instance}`);
+      if (inst.users?.map(String).includes(user.id)) {
+        const loc = inst.location || {};
+        return { room: `c:${loc.channel_id || loc.id}`, guildId: pick(loc.guild_id) };
+      }
+    } catch (e) {
+      if (e.status === 404) continue;
+      console.warn('Canal nao confirmado pelo Discord, usando o informado pelo cliente:', e.message);
+      return claimed;
+    }
+  }
+  console.warn(`Discord nao confirmou ${user.name} (${user.id}) na instancia ${instance}`);
+  return null;
+}
+
+const memberCache = new Map(); // guildId -> { at, list }
+async function guildMembers(guildId) {
+  const c = memberCache.get(guildId);
+  if (c && now() - c.at < 30e3) return c.list;
+  const list = [];
+  let after = '0';
+  for (let page = 0; page < 10; page++) {
+    const part = await botApi(`/guilds/${guildId}/members?limit=1000&after=${after}`);
+    for (const m of part) {
+      if (!m.user || m.user.bot) continue;
+      const u = m.user;
+      list.push({
+        id: String(u.id),
+        name: m.nick || u.global_name || u.username,
+        username: u.username,
+        avatar: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64` : null,
+      });
+    }
+    if (part.length < 1000) break;
+    after = part[part.length - 1].user.id;
+  }
+  list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  memberCache.set(guildId, { at: now(), list });
+  return list;
+}
+
+function adminSession(body) {
+  const s = getSession(body.session);
+  return s && s.authed && isAdmin(s.user) ? s : null;
+}
+const NOT_ADMIN = [403, { error: 'Só administradores podem fazer isso.' }];
+
 const api = {
   'GET /api/config': async () => [200, { clientId: CLIENT_ID, allowBrowser: ALLOW_BROWSER, build: BUILD }],
 
@@ -201,9 +299,12 @@ const api = {
           : 'Confira a configuração OAuth2 do app.';
       return [502, { error: `Discord recusou o login (${d.status}). ${hint}` }];
     }
+    await loadOwner();
     if (!isAllowed(user)) return [403, { error: 'Você não está na lista de usuários permitidos.' }];
-    const authed = isTrusted(user.id);
-    return [200, { access_token, session: newSession(user, authed), user, authed }];
+    const where = await resolveRoom(user, body);
+    if (!where) return [403, { error: 'O Discord não confirmou o canal em que você está. Feche a atividade e abra de novo.' }];
+    const authed = isTrusted(user.id) || isFree(user);
+    return [200, { access_token, session: newSession({ user, ...where }, authed), user, authed, admin: isAdmin(user) }];
   },
 
   'POST /api/guest': async (body) => {
@@ -212,7 +313,8 @@ const api = {
     if (!name) return [400, { error: 'Informe um nome.' }];
     const user = { id: `guest:${rand(8)}`, name, avatar: null, guest: true };
     if (!isAllowed(user)) return [403, { error: 'Somente usuários da lista podem entrar.' }];
-    return [200, { session: newSession(user), user, authed: false }];
+    const room = `web:${String(body.room || 'principal').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'principal'}`;
+    return [200, { session: newSession({ user, room }), user, authed: false }];
   },
 
   'POST /api/login': async (body, req) => {
@@ -228,7 +330,7 @@ const api = {
     s.authed = true;
     if (!s.user.guest && REMEMBER_DAYS > 0) {
       trusted[s.user.id] = now() + REMEMBER_DAYS * 86400e3;
-      saveTrusted();
+      saveJson(trustedFile, trusted).catch(() => {});
     }
     return [200, { ok: true }];
   },
@@ -237,7 +339,7 @@ const api = {
     const s = getSession(body.session);
     if (!s || !s.authed) return [401, { error: 'Não autorizado.' }];
     const ticket = rand(24);
-    tickets.set(ticket, { user: s.user, exp: now() + TICKET_TTL });
+    tickets.set(ticket, { user: s.user, room: s.room, guildId: s.guildId, exp: now() + TICKET_TTL });
     return [200, { url: `${PUBLIC_URL}/transmitir?t=${ticket}` }];
   },
 
@@ -245,7 +347,55 @@ const api = {
     const t = typeof body.ticket === 'string' ? tickets.get(body.ticket) : null;
     if (t) tickets.delete(body.ticket); // uso unico
     if (!t || t.exp < now()) return [401, { error: 'Link expirado. Clique em Transmitir de novo na atividade.' }];
-    return [200, { session: newSession(t.user, true), user: t.user }];
+    return [200, { session: newSession(t, true), user: t.user }];
+  },
+
+  'POST /api/admin/members': async (body) => {
+    const s = adminSession(body);
+    if (!s) return NOT_ADMIN;
+    const invite = `https://discord.com/oauth2/authorize?client_id=${CLIENT_ID}&scope=bot&permissions=0`;
+    let members = [];
+    let problem = null;
+    if (!BOT_TOKEN) problem = { code: 'sem-bot', text: 'Para listar os membros, falta configurar o DISCORD_BOT_TOKEN no .env do servidor.' };
+    else if (!s.guildId) problem = { code: 'sem-servidor', text: 'Abra a atividade em um canal de um servidor para listar os membros dele.' };
+    else {
+      try {
+        members = await guildMembers(s.guildId);
+      } catch (e) {
+        console.warn('Painel admin:', e.message);
+        problem =
+          e.status === 401
+            ? { code: 'token', text: 'O Discord recusou o DISCORD_BOT_TOKEN. Gere outro na aba Bot do portal.' }
+            : e.status === 403 || e.status === 404
+              ? { code: 'acesso', text: 'O bot não consegue ler os membros. Ligue "Server Members Intent" na aba Bot do portal e adicione o bot a este servidor.', invite }
+              : { code: 'falha', text: 'O Discord não respondeu. Tente de novo em instantes.' };
+      }
+    }
+    const here = new Set(members.map((m) => m.id));
+    const list = members.map((m) => ({ ...m, free: has(free, m.id), admin: isAdmin(m) }));
+    for (const [id, f] of Object.entries(free)) if (!here.has(id)) list.push({ id, name: f.name || id, avatar: null, free: true, admin: false, outside: true });
+    return [200, { members: list, problem }];
+  },
+
+  'POST /api/admin/free': async (body) => {
+    if (!adminSession(body)) return NOT_ADMIN;
+    const id = body.userId;
+    if (typeof id !== 'string' || !SNOWFLAKE.test(id)) return [400, { error: 'Usuário inválido.' }];
+    const before = free;
+    free = { ...free };
+    if (body.free === true) free[id] = { name: String(body.name || '').slice(0, 64) };
+    else delete free[id];
+    try {
+      await saveJson(freeFile, free);
+    } catch {
+      free = before;
+      return [500, { error: 'Não foi possível salvar no servidor.' }];
+    }
+    if (body.free !== true && has(trusted, id)) {
+      delete trusted[id]; // volta a pedir a senha na proxima entrada, mesmo que estivesse lembrada
+      saveJson(trustedFile, trusted).catch(() => {});
+    }
+    return [200, { ok: true }];
   },
 };
 
@@ -293,8 +443,9 @@ const server = http.createServer(async (req, res) => {
 
 // ---------- relay WebSocket ----------
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024, perMessageDeflate: false });
-const streams = new Map(); // id -> { id, user, video, audio, ws, lastKeyReq }
-const viewers = new Set(); // { ws, needKey:Set, focus:number|null, hidden:Set }
+const streams = new Map(); // id -> { id, room, user, session, video, audio, ws, lastKeyReq }
+const viewers = new Set(); // { ws, room, user, needKey:Set, focus:number|null, hidden:Set }
+const rooms = new Map(); // room -> { host: user }: anfitriao = quem abriu a atividade primeiro naquele canal
 let nextStreamId = 1;
 
 server.on('upgrade', (req, socket, head) => {
@@ -304,9 +455,41 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 const sendJson = (ws, obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
-const broadcast = (obj) => viewers.forEach((v) => sendJson(v.ws, obj));
+const viewersIn = (room) => [...viewers].filter((v) => v.room === room);
+const streamsIn = (room) => [...streams.values()].filter((s) => s.room === room);
+const broadcast = (room, obj) => viewersIn(room).forEach((v) => sendJson(v.ws, obj));
 const publicStream = (s) => ({ id: s.id, user: { id: s.user.id, name: s.user.name, avatar: s.user.avatar }, video: s.video, audio: s.audio });
-const notifyViewerCount = () => streams.forEach((s) => sendJson(s.ws, { t: 'viewers', n: viewers.size }));
+const notifyViewerCount = (room) => {
+  const n = viewersIn(room).length;
+  streamsIn(room).forEach((s) => sendJson(s.ws, { t: 'viewers', n }));
+};
+
+// Se o anfitriao nao voltar, o posto passa para quem esta na sala ha mais tempo.
+function checkHost(room) {
+  const r = rooms.get(room);
+  const present = viewersIn(room);
+  if (!r || present.some((v) => v.user.id === r.host.id)) return;
+  if (!present.length) return rooms.delete(room);
+  r.host = present[0].user;
+  broadcast(room, { t: 'host', id: r.host.id });
+}
+
+// Tira a transmissao do ar na hora, sem depender de o navegador de quem transmite responder.
+function endStream(stream, code, reason) {
+  if (streams.get(stream.id) !== stream) return;
+  streams.delete(stream.id);
+  for (const v of viewers) {
+    v.needKey.delete(stream.id);
+    v.hidden.delete(stream.id);
+    if (v.focus === stream.id) v.focus = null;
+  }
+  broadcast(stream.room, { t: 'stream-remove', id: stream.id });
+  if (code) {
+    stream.ws.close(code, reason);
+    setTimeout(() => stream.ws.terminate(), 2000).unref();
+  }
+  console.log(`[stream ${stream.id}] encerrada${reason ? ` (${reason})` : ''}`);
+}
 
 function requestKey(stream) {
   const t = now();
@@ -329,12 +512,14 @@ function cleanMeta(v, a) {
 }
 
 function relay(stream, data) {
+  if (streams.get(stream.id) !== stream) return; // ja encerrada
   if (data.length < HEADER) return;
   const type = data[0];
   if (type !== T_VIDEO && type !== T_AUDIO) return;
   const key = (data[1] & F_KEY) !== 0;
   data.writeUInt16LE(stream.id, 2);
   for (const v of viewers) {
+    if (v.room !== stream.room) continue;
     const ws = v.ws;
     if (ws.readyState !== 1) continue;
     if (v.hidden.has(stream.id)) continue; // transmissao ocultada por este espectador: nem video nem audio
@@ -357,19 +542,21 @@ function relay(stream, data) {
 }
 
 function startPublisher(ws, session, msg) {
+  if (session.stoppedUntil > now()) return ws.close(4005, 'encerrada'); // acabou de ser parada: nao deixa reconectar sozinha
   if (streams.size >= MAX_STREAMS) {
     sendJson(ws, { t: 'error', error: 'Limite de transmissões simultâneas atingido.' });
     return ws.close();
   }
   // um usuario = uma transmissao: derruba a anterior
-  for (const s of streams.values()) if (s.user.id === session.user.id) s.ws.close(4000, 'substituida');
+  for (const s of [...streams.values()]) if (s.user.id === session.user.id) endStream(s, 4000, 'substituida');
+  const { room } = session;
   const id = nextStreamId++;
   if (nextStreamId > 65000) nextStreamId = 1;
-  const stream = { id, user: session.user, ...cleanMeta(msg.video, msg.audio), ws, lastKeyReq: 0 };
+  const stream = { id, room, user: session.user, session, ...cleanMeta(msg.video, msg.audio), ws, lastKeyReq: 0 };
   streams.set(id, stream);
-  viewers.forEach((v) => v.needKey.add(id));
-  sendJson(ws, { t: 'published', id, viewers: viewers.size });
-  broadcast({ t: 'stream-add', stream: publicStream(stream) });
+  viewersIn(room).forEach((v) => v.needKey.add(id));
+  sendJson(ws, { t: 'published', id, viewers: viewersIn(room).length });
+  broadcast(room, { t: 'stream-add', stream: publicStream(stream) });
   console.log(`[stream ${id}] ${stream.user.name} iniciou ${stream.video.width}x${stream.video.height}@${stream.video.fps} ${stream.video.codec}`);
 
   ws.on('message', (data, isBinary) => {
@@ -380,23 +567,13 @@ function startPublisher(ws, session, msg) {
     } catch {
       return;
     }
-    if (m.t === 'config') {
+    if (m?.t === 'config' && streams.get(id) === stream) {
       Object.assign(stream, cleanMeta(m.video, m.audio));
-      viewers.forEach((v) => v.needKey.add(id));
-      broadcast({ t: 'stream-update', stream: publicStream(stream) });
+      viewersIn(room).forEach((v) => v.needKey.add(id));
+      broadcast(room, { t: 'stream-update', stream: publicStream(stream) });
     }
   });
-  ws.on('close', () => {
-    if (streams.get(id) !== stream) return;
-    streams.delete(id);
-    viewers.forEach((v) => {
-      v.needKey.delete(id);
-      v.hidden.delete(id);
-      if (v.focus === id) v.focus = null;
-    });
-    broadcast({ t: 'stream-remove', id });
-    console.log(`[stream ${id}] encerrada`);
-  });
+  ws.on('close', () => endStream(stream));
 }
 
 function startViewer(ws, session) {
@@ -404,11 +581,15 @@ function startViewer(ws, session) {
     sendJson(ws, { t: 'error', error: 'Sala cheia.' });
     return ws.close();
   }
-  const viewer = { ws, needKey: new Set(streams.keys()), focus: null, hidden: new Set() };
+  const { user, room } = session;
+  const current = streamsIn(room);
+  const viewer = { ws, room, user, needKey: new Set(current.map((s) => s.id)), focus: null, hidden: new Set() };
   viewers.add(viewer);
-  sendJson(ws, { t: 'state', you: session.user.id, streams: [...streams.values()].map(publicStream) });
-  streams.forEach(requestKey);
-  notifyViewerCount();
+  if (!rooms.has(room)) rooms.set(room, { host: user });
+  const mine = (id) => (streams.get(id)?.room === room ? streams.get(id) : null); // so enxerga a propria sala
+  sendJson(ws, { t: 'state', you: user.id, host: rooms.get(room).host.id, admin: isAdmin(user), streams: current.map(publicStream) });
+  current.forEach(requestKey);
+  notifyViewerCount(room);
 
   ws.on('message', (data, isBinary) => {
     if (isBinary) return;
@@ -418,23 +599,30 @@ function startViewer(ws, session) {
     } catch {
       return;
     }
-    if (m.t === 'key' && streams.has(m.id)) {
+    if (!m) return;
+    if (m.t === 'key' && mine(m.id)) {
       viewer.needKey.add(m.id);
-      requestKey(streams.get(m.id));
+      requestKey(mine(m.id));
+    } else if (m.t === 'stop' && mine(m.id)) {
+      const target = mine(m.id);
+      if (target.user.id !== user.id && rooms.get(room)?.host.id !== user.id && !isAdmin(user)) return;
+      target.session.stoppedUntil = now() + 5000;
+      endStream(target, 4005, 'encerrada');
+      console.log(`[stream ${target.id}] parada por ${user.name}`);
     } else if (m.t === 'hide') {
-      const next = new Set((Array.isArray(m.ids) ? m.ids : []).filter((id) => streams.has(id)));
+      const next = new Set((Array.isArray(m.ids) ? m.ids : []).filter(mine));
       for (const id of viewer.hidden) {
-        if (!next.has(id) && streams.has(id)) {
+        if (!next.has(id) && mine(id)) {
           viewer.needKey.add(id); // voltou a exibir: recomeca por um keyframe
-          requestKey(streams.get(id));
+          requestKey(mine(id));
         }
       }
       viewer.hidden = next;
     } else if (m.t === 'focus') {
-      const f = streams.has(m.id) ? m.id : null;
+      const f = mine(m.id) ? m.id : null;
       if (f === viewer.focus) return;
       viewer.focus = f;
-      for (const s of streams.values()) {
+      for (const s of streamsIn(room)) {
         if (f === null || s.id === f) {
           viewer.needKey.add(s.id);
           requestKey(s);
@@ -444,13 +632,16 @@ function startViewer(ws, session) {
   });
   ws.on('close', () => {
     viewers.delete(viewer);
-    notifyViewerCount();
+    notifyViewerCount(room);
+    setTimeout(() => checkHost(room), HOST_GRACE).unref();
   });
 }
 
 wss.on('connection', (ws) => {
-  ws.isAlive = true;
-  ws.on('pong', () => (ws.isAlive = true));
+  ws.missed = 0;
+  const alive = () => (ws.missed = 0);
+  ws.on('pong', alive);
+  ws.on('message', alive);
   ws.on('error', () => {});
   const timer = setTimeout(() => ws.close(4001, 'sem identificacao'), 10e3);
   ws.once('message', (data, isBinary) => {
@@ -466,26 +657,36 @@ wss.on('connection', (ws) => {
       sendJson(ws, { t: 'error', error: 'Não autorizado.' });
       return ws.close(4003, 'nao autorizado');
     }
-    if (m.t === 'publish') startPublisher(ws, session, m);
+    if (m.t === 'publish') {
+      ws.publisher = true;
+      startPublisher(ws, session, m);
+    }
     else if (m.t === 'watch') startViewer(ws, session);
     else ws.close(4002, 'tipo desconhecido');
   });
 });
 
+// Conexao morta (navegador fechado a forca, PC suspenso, rede caida): derruba quem transmite em ate 30 s.
+// Espectador tem mais folga, porque em rede lenta a resposta espera na fila atras do video.
 setInterval(() => {
   for (const ws of wss.clients) {
-    if (!ws.isAlive) {
+    if (ws.missed >= (ws.publisher ? 2 : 6)) {
       ws.terminate();
       continue;
     }
-    ws.isAlive = false;
+    ws.missed++;
     ws.ping();
+    if (!ws.publisher) sendJson(ws, { t: 'ping' }); // deixa o espectador perceber quando a conexao dele morreu
   }
-}, 25e3).unref();
+}, 10e3).unref();
 
-await loadTrusted();
+trusted = await loadJson(trustedFile);
+free = await loadJson(freeFile);
+await loadOwner();
 server.listen(PORT, () => {
   console.log(`Golive ouvindo na porta ${PORT} (${PUBLIC_URL})`);
   if (!CLIENT_ID || !CLIENT_SECRET) console.warn('AVISO: DISCORD_CLIENT_ID/SECRET ausentes - login pelo Discord nao vai funcionar.');
+  if (!BOT_TOKEN) console.warn('AVISO: sem DISCORD_BOT_TOKEN - o painel admin nao lista membros e o canal nao e confirmado pelo Discord.');
+  else if (!ownerId && !ADMIN_IDS.size) console.warn('AVISO: nenhum administrador definido. Preencha ADMIN_USER_IDS.');
   if (ALLOW_BROWSER) console.warn('AVISO: ALLOW_BROWSER=true - convidados entram pelo navegador so com a senha.');
 });
